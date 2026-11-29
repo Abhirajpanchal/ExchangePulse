@@ -1,68 +1,148 @@
 # ExchangePulse
 
-**Azure-Based Financial Market Data Engineering Platform** — a portfolio project demonstrating Python ingestion, data quality, relational modelling, dbt analytics and Azure deployment patterns.
+ExchangePulse is a financial market data pipeline I built to practise working with real market data and the tools used in data engineering.
 
-## Current capabilities
+The project downloads historical stock prices, validates the incoming data, prepares it for analytical storage, and includes the SQL, dbt and Azure components needed to build an analytics layer.
 
-- Download daily historical bars for AAPL, MSFT, NVDA, AMZN and TSLA using Python/yfinance.
-- Store each run as a batch snapshot with a manifest; retry failures and protect the latest files from failed batches.
-- Validate schema, nulls, duplicate security/date keys, OHLC relationships and negative volume.
-- Transform raw rows to the documented Silver table shape.
-- Upload batch files to ADLS Gen2 using Azure identity when credentials and a storage account are available.
-- Create Azure SQL Silver tables and load records using a key-based MERGE.
-- Build dbt staging models and Gold analytics for returns, moving averages and stock summaries.
-- Include Azure Bicep resource definitions, an ADF orchestration template and GitHub Actions tests.
+The initial dataset covers five US stocks: AAPL, MSFT, NVDA, AMZN and TSLA.
 
-## Quick start (Windows PowerShell)
+## How the pipeline works
+
+```mermaid
+flowchart TD
+    A["Yahoo Finance<br/>Daily OHLCV data"] --> B["Python ingestion"]
+    B --> C["Batch creation<br/>CSV snapshots + manifest"]
+    C --> D["Bronze<br/>Raw batch storage"]
+    D --> E["Validation and transformation"]
+    E --> F["Silver<br/>Azure SQL"]
+    F --> G["dbt staging models"]
+    G --> H["Gold analytics marts"]
+
+    H --> I["Daily returns"]
+    H --> J["Moving averages"]
+    H --> K["Stock summaries"]
+
+    L["pytest"] --> M["GitHub Actions"]
+    N["Azure Data Factory<br/>Starter template"] -.-> B
+```
+
+The diagram shows the intended end-to-end architecture. The local Python ingestion and transformation workflow is implemented. Azure deployment and orchestration components still need to be configured and tested in a real Azure environment.
+
+## What I worked on
+
+**1. Market data ingestion**
+
+- Downloaded daily historical price data using Python and `yfinance`.
+- Configured five stock symbols.
+- Added batch IDs and manifests to keep track of individual ingestion runs.
+- Included retry handling for failed downloads.
+- Kept previous successful output files safe when a new batch fails.
+
+**2. Data validation and transformation**
+
+- Checked the incoming schema and required fields.
+- Checked for missing values and duplicate security/date combinations.
+- Validated OHLC price relationships and negative trading volume.
+- Standardized the raw data into a Silver-ready structure.
+
+**3. Data storage**
+
+- Added an ADLS Gen2 upload implementation for Bronze data.
+- Created Azure SQL scripts for the Silver layer.
+- Implemented a key-based `MERGE` approach to avoid duplicate price records.
+
+**4. Analytics with dbt**
+
+The dbt project contains staging models and Gold models for:
+
+- Daily stock returns.
+- 7-session and 30-session moving averages.
+- Stock-level summary statistics.
+
+**5. Testing and automation**
+
+- Added unit tests for ingestion, validation and transformation.
+- Configured GitHub Actions to run the test suite on pushes and pull requests.
+
+## Technology used
+
+| Area | Tools |
+|---|---|
+| Language | Python |
+| Data source | Yahoo Finance / yfinance |
+| Data processing | Pandas |
+| Database | Azure SQL |
+| Data lake | Azure Data Lake Storage Gen2 |
+| Transformation | dbt |
+| Orchestration | Azure Data Factory template |
+| Infrastructure | Azure Bicep |
+| Testing | pytest |
+| CI | GitHub Actions |
+
+## Running locally
+
+Clone the repository:
+
+```bash
+git clone https://github.com/Abhirajpanchal/ExchangePulse.git
+cd ExchangePulse
+```
+
+Create and activate a virtual environment:
 
 ```powershell
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
+```
+
+Install dependencies:
+
+```powershell
 python -m pip install --upgrade pip
 pip install -e ".[test]"
+```
+
+Create your local environment file:
+
+```powershell
 Copy-Item .env.example .env
+```
+
+Run ingestion and validation:
+
+```powershell
 python -m exchangepulse.cli ingest
 python -m exchangepulse.cli validate
-python scripts/run_local_pipeline.py  # runs a fresh live download; use only when ready
+```
+
+To run the local pipeline, which performs a fresh market data download:
+
+```powershell
+python scripts/run_local_pipeline.py
+```
+
+Run tests:
+
+```powershell
 pytest
 ```
 
-If PowerShell blocks activation, run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` in that terminal, then activate again.
+## Current project status
 
-## Project structure
+The Python ingestion, validation and transformation code is implemented, with unit tests included.
 
-```text
-src/exchangepulse/       Python ingestion, validation, transformation, Azure and SQL modules
-scripts/                 Simple script entry points
-config/                  Security reference data
-sql/                     Azure SQL schemas, seed data and validation procedure
-dbt/                     dbt project, staging models and Gold marts
-azure/bicep/             Azure resource deployment template
-azure/data_factory/      ADF pipeline starter definition
-tests/                   Deterministic unit tests (synthetic fixtures only)
-docs/                    Architecture, source, database, dbt and status documentation
-.github/workflows/       CI test workflow
-```
+The repository also contains the Azure integration code, SQL scripts, dbt models, Bicep infrastructure definition and an Azure Data Factory pipeline template.
 
-## Azure setup (when a subscription is available)
+However, I have not deployed the Azure infrastructure or verified the complete cloud pipeline end-to-end. Azure SQL loading, dbt execution against Azure SQL and Data Factory orchestration require additional configuration and deployment.
 
-1. Create a resource group.
-2. Deploy `azure/bicep/main.bicep` after choosing globally unique storage and SQL server names. Review SQL SKU and regional availability/cost before deployment.
-3. Enable an appropriate identity and grant it Storage Blob Data Contributor (or narrower required permissions) on the storage account.
-4. Configure local authentication with `az login` and set `AZURE_STORAGE_ACCOUNT_NAME` or `AZURE_STORAGE_ACCOUNT_URL`, plus `AZURE_STORAGE_FILESYSTEM`.
-5. Install cloud extras: `pip install -e ".[azure]"`.
-6. Upload batch files with `upload_directory_to_adls(Path("data/raw"))` from Python.
-7. Run `sql/001_create_schemas.sql`, `002_seed_securities.sql` and `003_validation_procedure.sql` against Azure SQL.
-8. Configure `AZURE_SQL_*` variables and run the Silver transformation/load from your prepared market data.
-9. Install dbt Core and the community SQL Server adapter; validate adapter compatibility and configure `~/.dbt/profiles.yml` from `dbt/profiles.example.yml`.
-10. In Data Factory, create the linked services/datasets referenced by the pipeline JSON, deploy the ingestion and dbt Function App endpoints, map source columns to Silver staging, then validate and publish the pipeline.
+I have kept this distinction explicit rather than presenting deployment templates as a working cloud environment.
 
-**Cost caution:** Azure credits and budget alerts do not guarantee a hard spending cap. Review pricing, set budgets/alerts, use the lowest suitable tier, and delete resources when not in use. The included Bicep SQL SKU is a starting example, not a cost guarantee.
+For a more detailed breakdown, see [`docs/LEVEL_STATUS.md`](docs/LEVEL_STATUS.md) and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
-## Important data-source note
+## Data source note
 
-Yahoo Finance accessed via `yfinance` is an unofficial interface, not an official exchange feed. Check the provider's terms and redistribution rights. The project handles daily OHLCV bars, not individual trades or order-book events.
+The project uses Yahoo Finance through `yfinance`. This is an unofficial interface, not an official exchange feed. The dataset contains daily OHLCV data, not individual trades or order-book events.
 
-## Honest project status
+---
 
-The repository contains Azure deployment code and integration modules, but those cloud resources have not been deployed or end-to-end tested without an Azure subscription. Local tests validate Python logic only. See `docs/LEVEL_STATUS.md` before describing project completion in a résumé or interview.
+**Repository:** [ExchangePulse](https://github.com/Abhirajpanchal/ExchangePulse)
