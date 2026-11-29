@@ -1,0 +1,6 @@
+security_id,symbol,company_name,exchange,currency
+1,AAPL,Apple Inc.,NASDAQ,USD
+2,MSFT,Microsoft Corporation,NASDAQ,USD
+3,NVDA,NVIDIA Corporation,NASDAQ,USD
+4,AMZN,Amazon.com Inc.,NASDAQ,USD
+5,TSLA,Tesla Inc.,NASDAQ,USD

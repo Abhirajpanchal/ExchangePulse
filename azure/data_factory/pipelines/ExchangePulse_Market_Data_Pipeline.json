@@ -1,0 +1,47 @@
+{
+  "name": "ExchangePulse_Market_Data_Pipeline",
+  "properties": {
+    "description": "Orchestrates ingestion, Bronze-to-Silver loading, SQL validation and dbt Gold transformation. Configure linked services and deployment-specific endpoints before publishing.",
+    "parameters": {
+      "runDate": { "type": "String", "defaultValue": "@formatDateTime(utcNow(),'yyyy-MM-dd')" },
+      "symbols": { "type": "Array", "defaultValue": ["AAPL", "MSFT", "NVDA", "AMZN", "TSLA"] }
+    },
+    "activities": [
+      {
+        "name": "Invoke_Ingestion_Function",
+        "type": "AzureFunctionActivity",
+        "dependsOn": [],
+        "policy": { "timeout": "0.01:00:00", "retry": 2, "retryIntervalInSeconds": 30, "secureOutput": false, "secureInput": false },
+        "typeProperties": { "functionName": "exchangepulse-ingest", "method": "POST", "body": { "runDate": "@pipeline().parameters.runDate", "symbols": "@pipeline().parameters.symbols" } },
+        "linkedServiceName": { "referenceName": "ls_ExchangePulse_FunctionApp", "type": "LinkedServiceReference" }
+      },
+      {
+        "name": "Copy_Bronze_To_Silver_Staging",
+        "type": "Copy",
+        "dependsOn": [{ "activity": "Invoke_Ingestion_Function", "dependencyConditions": ["Succeeded"] }],
+        "policy": { "timeout": "0.01:00:00", "retry": 1, "retryIntervalInSeconds": 30, "secureOutput": false, "secureInput": false },
+        "typeProperties": {
+          "source": { "type": "DelimitedTextSource", "storeSettings": { "type": "AzureBlobFSReadSettings", "recursive": true, "wildcardFolderPath": "bronze", "wildcardFileName": "*_daily.csv" } },
+          "sink": { "type": "AzureSqlSink", "writeBehavior": "upsert", "upsertSettings": { "useTempDB": true, "keys": ["security_id", "trading_date"] }, "sqlWriterUseTableLock": false },
+          "enableStaging": false
+        },
+        "inputs": [{ "referenceName": "ds_ExchangePulse_Bronze_CSV", "type": "DatasetReference" }],
+        "outputs": [{ "referenceName": "ds_ExchangePulse_Silver_Stage", "type": "DatasetReference" }]
+      },
+      {
+        "name": "Run_Silver_Validation",
+        "type": "SqlServerStoredProcedure",
+        "dependsOn": [{ "activity": "Copy_Bronze_To_Silver_Staging", "dependencyConditions": ["Succeeded"] }],
+        "typeProperties": { "storedProcedureName": "silver.usp_validate_daily_prices" },
+        "linkedServiceName": { "referenceName": "ls_ExchangePulse_AzureSql", "type": "LinkedServiceReference" }
+      },
+      {
+        "name": "Run_dbt_Gold_Models",
+        "type": "AzureFunctionActivity",
+        "dependsOn": [{ "activity": "Run_Silver_Validation", "dependencyConditions": ["Succeeded"] }],
+        "typeProperties": { "functionName": "exchangepulse-dbt-run", "method": "POST", "body": { "select": "marts" } },
+        "linkedServiceName": { "referenceName": "ls_ExchangePulse_FunctionApp", "type": "LinkedServiceReference" }
+      }
+    ]
+  }
+}

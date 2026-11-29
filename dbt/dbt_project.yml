@@ -1,0 +1,15 @@
+name: exchangepulse
+version: '1.0.0'
+config-version: 2
+profile: exchangepulse
+model-paths: ["models"]
+test-paths: ["tests"]
+clean-targets: ["target", "dbt_packages"]
+models:
+  exchangepulse:
+    staging:
+      +schema: staging
+      +materialized: view
+    marts:
+      +schema: gold
+      +materialized: table

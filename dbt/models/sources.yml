@@ -1,0 +1,28 @@
+version: 2
+sources:
+  - name: silver
+    schema: silver
+    tables:
+      - name: fact_daily_prices
+        description: Validated daily OHLCV records in the Silver layer.
+      - name: dim_security
+        description: Security reference data.
+models:
+  - name: stg_daily_prices
+    columns:
+      - name: security_id
+        tests: [not_null]
+      - name: trading_date
+        tests: [not_null]
+  - name: stg_securities
+    columns:
+      - name: security_id
+        tests: [not_null, unique]
+      - name: symbol
+        tests: [not_null, unique]
+  - name: mart_daily_returns
+    columns:
+      - name: security_id
+        tests: [not_null]
+      - name: trading_date
+        tests: [not_null]

@@ -1,0 +1,28 @@
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+.coverage
+htmlcov/
+.env
+*.log
+*.pyc
+data/raw/*.csv
+data/raw/batches/
+data/processed/*.csv
+data/reports/*.csv
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+
+# Python build artifacts
+*.egg-info/
+
+# Local credentials and certificates
+profiles.yml
+*.pem
+*.key
+
+# Operating system files
+.DS_Store
+Thumbs.db

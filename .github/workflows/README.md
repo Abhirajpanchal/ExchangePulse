@@ -1,0 +1,1 @@
+CI currently runs Python unit tests. Azure deployment is intentionally not automated until subscription credentials, service connections, resource names and approval controls are configured. Never place cloud secrets in repository variables as plain text; use GitHub Actions secrets or federated identity.
