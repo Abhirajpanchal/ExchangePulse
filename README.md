@@ -1,94 +1,352 @@
 # ExchangePulse
 
-ExchangePulse is a financial market data pipeline I built to practise working with real market data and the tools used in data engineering.
+A stock market data engineering project built with Python, SQL, dbt and Azure.
 
-The project downloads historical stock prices, validates the incoming data, prepares it for analytical storage, and includes the SQL, dbt and Azure components needed to build an analytics layer.
+ExchangePulse takes daily historical stock market data and moves it through ingestion, validation and transformation steps to prepare it for analytics.
 
-The initial dataset covers five US stocks: AAPL, MSFT, NVDA, AMZN and TSLA.
+I built this project to work through the practical parts of a data pipeline: handling external data, keeping track of ingestion batches, checking data quality, preparing structured datasets and designing an analytical layer.
 
-## How the pipeline works
+The project currently uses five US-listed stocks:
+
+- Apple (AAPL)
+- Microsoft (MSFT)
+- NVIDIA (NVDA)
+- Amazon (AMZN)
+- Tesla (TSLA)
+
+The source is Yahoo Finance, accessed through the Python `yfinance` library.
+
+---
+
+## 1. Pipeline architecture
+
+The project has two parts: a local Python pipeline that can be run on a development machine, and a cloud-oriented architecture using Azure SQL, ADLS Gen2, dbt and Azure Data Factory.
+
+### Local pipeline
+
+The following flow represents the currently implemented local execution path.
 
 ```mermaid
 flowchart TD
-    A["Yahoo Finance<br/>Daily OHLCV data"] --> B["Python ingestion"]
-    B --> C["Batch creation<br/>CSV snapshots + manifest"]
-    C --> D["Bronze<br/>Raw batch storage"]
-    D --> E["Validation and transformation"]
-    E --> F["Silver<br/>Azure SQL"]
-    F --> G["dbt staging models"]
-    G --> H["Gold analytics marts"]
+    A["Yahoo Finance<br/>Historical daily market data"]
+    B["Python ingestion<br/>yfinance"]
+    C["Batch management<br/>Batch ID + JSON manifest"]
+    D["Bronze layer<br/>Raw CSV snapshots"]
+    E["Data quality validation"]
+    F["Quality report<br/>CSV"]
+    G["Silver transformation<br/>Python + Pandas"]
+    H["Security mapping<br/>securities.csv"]
+    I["Silver output<br/>silver_daily_prices.csv"]
 
-    H --> I["Daily returns"]
-    H --> J["Moving averages"]
-    H --> K["Stock summaries"]
-
-    L["pytest"] --> M["GitHub Actions"]
-    N["Azure Data Factory<br/>Starter template"] -.-> B
+    A --> B
+    B --> C
+    C --> D
+    D --> E
+    E -->|Validation passed| G
+    E --> F
+    H --> G
+    G --> I
 ```
 
-The diagram shows the intended end-to-end architecture. The local Python ingestion and transformation workflow is implemented. Azure deployment and orchestration components still need to be configured and tested in a real Azure environment.
+### Cloud analytics architecture
 
-## What I worked on
+The following represents the intended cloud extension. These components are included in the repository, but the complete Azure pipeline has not yet been deployed and verified.
 
-**1. Market data ingestion**
+```mermaid
+flowchart TD
+    A["Python ingestion"]
+    B["Bronze CSV batches"]
+    C["Azure Data Lake Storage Gen2"]
+    D["Azure SQL"]
+    E["Silver fact table<br/>fact_daily_prices"]
+    F["Security dimension<br/>dim_security"]
+    G["dbt staging models"]
+    H["Gold analytics models"]
+    I["Daily returns"]
+    J["Moving averages"]
+    K["Stock summary"]
+    L["Azure Data Factory<br/>Orchestration template"]
 
-- Downloaded daily historical price data using Python and `yfinance`.
-- Configured five stock symbols.
-- Added batch IDs and manifests to keep track of individual ingestion runs.
-- Included retry handling for failed downloads.
-- Kept previous successful output files safe when a new batch fails.
+    A --> B
+    B --> C
+    C -.-> D
+    D --> E
+    D --> F
+    E --> G
+    F --> G
+    G --> H
+    H --> I
+    H --> J
+    H --> K
+    L -.-> A
+```
 
-**2. Data validation and transformation**
+The dashed connections represent cloud integration and orchestration work that still needs deployment and configuration. They should not be interpreted as a successfully running cloud workflow.
 
-- Checked the incoming schema and required fields.
-- Checked for missing values and duplicate security/date combinations.
-- Validated OHLC price relationships and negative trading volume.
-- Standardized the raw data into a Silver-ready structure.
+---
 
-**3. Data storage**
+## 2. How the pipeline works
 
-- Added an ADLS Gen2 upload implementation for Bronze data.
-- Created Azure SQL scripts for the Silver layer.
-- Implemented a key-based `MERGE` approach to avoid duplicate price records.
+### Step 1 — Market data ingestion
 
-**4. Analytics with dbt**
+The pipeline retrieves historical daily market data from Yahoo Finance using `yfinance`.
 
-The dbt project contains staging models and Gold models for:
+The configured data includes:
 
-- Daily stock returns.
-- 7-session and 30-session moving averages.
-- Stock-level summary statistics.
+- Open, High, Low and Close prices.
+- Adjusted closing price.
+- Trading volume.
+- Dividends.
+- Stock splits.
+- Extraction timestamp.
 
-**5. Testing and automation**
+The ingestion module is responsible for downloading data for each configured symbol.
 
-- Added unit tests for ingestion, validation and transformation.
-- Configured GitHub Actions to run the test suite on pushes and pull requests.
+It also handles temporary download failures through retries. Each run receives a unique batch ID so that individual executions can be identified and investigated.
 
-## Technology used
+**Why this matters:** Data ingestion should be traceable. If a download fails, I want to know which batch failed and which symbols were affected rather than silently replacing the previous dataset.
 
-| Area | Tools |
+### Step 2 — Bronze layer: raw data storage
+
+Downloaded records are saved as CSV files inside a batch-specific directory.
+
+A typical directory structure looks like this:
+
+```text
+data/
+└── raw/
+    ├── batches/
+    │   └── batch_<timestamp>_<id>/
+    │       ├── AAPL_daily.csv
+    │       ├── MSFT_daily.csv
+    │       ├── NVDA_daily.csv
+    │       ├── AMZN_daily.csv
+    │       ├── TSLA_daily.csv
+    │       └── manifest.json
+    │
+    ├── AAPL_daily.csv
+    ├── MSFT_daily.csv
+    ├── NVDA_daily.csv
+    ├── AMZN_daily.csv
+    └── TSLA_daily.csv
+```
+
+The batch directory preserves a snapshot of the downloaded data and the manifest records information such as:
+
+- Batch ID.
+- Start and completion timestamps.
+- Configured symbols.
+- Successful and failed downloads.
+- Number of records retrieved.
+- Batch status.
+
+The latest CSV files are updated only after all configured symbols have been downloaded successfully. This prevents a partially successful batch from replacing the previous complete set of latest files.
+
+The local batch snapshots form the Bronze layer. An ADLS Gen2 upload implementation is also included for cloud storage.
+
+### Step 3 — Data quality validation
+
+Before preparing the Silver dataset, the pipeline checks the downloaded data.
+
+The current validation logic checks:
+
+| Check | Purpose |
 |---|---|
-| Language | Python |
-| Data source | Yahoo Finance / yfinance |
-| Data processing | Pandas |
-| Database | Azure SQL |
-| Data lake | Azure Data Lake Storage Gen2 |
-| Transformation | dbt |
-| Orchestration | Azure Data Factory template |
-| Infrastructure | Azure Bicep |
-| Testing | pytest |
-| CI | GitHub Actions |
+| Required columns | Ensures the expected data structure is present |
+| Empty datasets | Rejects files with no records |
+| Null values | Checks symbol, date and required numeric fields |
+| Duplicate records | Detects duplicate symbol/date combinations |
+| Numeric validation | Checks price and volume values |
+| OHLC validation | Checks that High and Low are consistent with Open and Close |
+| Volume validation | Rejects negative trading volume |
 
-## Running locally
+A quality report is generated with the file name, record count, validation status and any errors found.
+
+If validation fails, the local pipeline stops instead of continuing with an invalid dataset.
+
+### Step 4 — Silver layer: data standardization
+
+Once the raw data passes validation, the transformation module prepares it for analytical storage.
+
+The transformation includes:
+
+1. Mapping each stock symbol to its `security_id` using `config/securities.csv`.
+2. Converting the source date into a trading date.
+3. Renaming price columns into consistent database-friendly names.
+4. Converting prices and volumes into appropriate numeric types.
+5. Standardizing the extraction timestamp.
+6. Sorting records by security and trading date.
+
+The resulting dataset contains fields such as:
+
+```text
+security_id
+symbol
+trading_date
+open_price
+high_price
+low_price
+close_price
+adjusted_close
+volume
+dividends
+stock_splits
+extracted_at_utc
+```
+
+The local output is saved as:
+
+```text
+data/processed/silver_daily_prices.csv
+```
+
+In the cloud-oriented design, this structured data is intended to be stored in Azure SQL using:
+
+- `dim_security` — stock reference information.
+- `fact_daily_prices` — daily market price records.
+
+The fact table uses `(security_id, trading_date)` as its primary key. The SQL loader includes a key-based `MERGE` approach to support repeatable loading without creating duplicate records.
+
+### Step 5 — Gold layer: analytical transformations with dbt
+
+The dbt project contains staging models and analytical models built on top of the Silver data.
+
+The Gold models are intended to make the data easier to query and use for analysis.
+
+**Daily returns**
+
+Calculates the daily percentage change using adjusted closing prices:
+
+```text
+Daily Return = (Current Adjusted Close / Previous Adjusted Close) - 1
+```
+
+The previous price is obtained using the SQL `LAG()` window function, partitioned by security and ordered by trading date.
+
+**Moving averages**
+
+Calculates 7-session and 30-session moving averages to help examine price trends over time.
+
+**Stock summary**
+
+Produces stock-level statistics, including:
+
+- First and last trading dates.
+- Number of trading days.
+- Minimum adjusted closing price.
+- Maximum adjusted closing price.
+- Average adjusted closing price.
+- Total trading volume.
+
+These models are defined in dbt. They still need to be executed against a configured SQL target before the cloud Gold layer can be considered deployed.
+
+### Step 6 — Orchestration and automation
+
+The repository includes an Azure Data Factory pipeline JSON template.
+
+The intention is to use orchestration to coordinate the ingestion and subsequent processing activities.
+
+However, the current template requires configuration of linked services, datasets, Function App endpoints and copy mappings before it can be published and run in Azure Data Factory.
+
+GitHub Actions is configured separately to run the Python test suite whenever code is pushed or a pull request is opened.
+
+---
+
+## 3. Technology stack
+
+| Component | Technology | Purpose |
+|---|---|---|
+| Programming | Python | Ingestion, validation and transformation |
+| Data source | Yahoo Finance / yfinance | Historical stock data |
+| Data processing | Pandas | Dataset manipulation |
+| Raw storage | CSV / Azure Data Lake Gen2 | Bronze data |
+| Database | Azure SQL | Structured Silver storage |
+| SQL transformations | dbt | Staging and Gold models |
+| Orchestration | Azure Data Factory | Pipeline orchestration template |
+| Infrastructure | Azure Bicep | Infrastructure definitions |
+| Testing | pytest | Unit testing |
+| CI | GitHub Actions | Automated test execution |
+
+---
+
+## 4. Project structure
+
+```text
+ExchangePulse/
+│
+├── .github/
+│   └── workflows/
+│       └── tests.yml
+│
+├── azure/
+│   ├── bicep/
+│   └── data_factory/
+│
+├── config/
+│   └── securities.csv
+│
+├── data/
+│   ├── raw/
+│   ├── processed/
+│   └── reports/
+│
+├── dbt/
+│   ├── models/
+│   │   ├── staging/
+│   │   └── marts/
+│   └── profiles.example.yml
+│
+├── docs/
+│   ├── ARCHITECTURE.md
+│   ├── DATABASE_DESIGN.md
+│   ├── DATA_SOURCE.md
+│   ├── DBT_MODELS.md
+│   ├── INTERVIEW_NOTES.md
+│   ├── LEVEL_STATUS.md
+│   └── RUNBOOK.md
+│
+├── scripts/
+│   ├── download_market_data.py
+│   ├── prepare_silver.py
+│   ├── run_local_pipeline.py
+│   ├── upload_to_adls.py
+│   └── validate_market_data.py
+│
+├── sql/
+│   ├── 001_create_schemas.sql
+│   ├── 002_seed_securities.sql
+│   └── 003_validation_procedure.sql
+│
+├── src/
+│   └── exchangepulse/
+│
+├── tests/
+│
+├── .env.example
+├── docker-compose.yml
+├── pyproject.toml
+├── requirements.txt
+└── README.md
+```
+
+---
+
+## 5. Running the project locally
+
+### Requirements
+
+- Python 3.11
+- Git
+- Internet connection for Yahoo Finance data retrieval
 
 Clone the repository:
 
-```bash
+```powershell
 git clone https://github.com/Abhirajpanchal/ExchangePulse.git
 cd ExchangePulse
 ```
 
-Create and activate a virtual environment:
+Create a virtual environment:
 
 ```powershell
 py -3.11 -m venv .venv
@@ -102,47 +360,102 @@ python -m pip install --upgrade pip
 pip install -e ".[test]"
 ```
 
-Create your local environment file:
+Create a local environment file:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Run ingestion and validation:
+Run the complete local pipeline:
+
+```powershell
+python scripts/run_local_pipeline.py
+```
+
+This runs ingestion, validates the latest raw CSV files, generates a data quality report and prepares the Silver dataset.
+
+The pipeline outputs are written under:
+
+```text
+data/raw/
+data/reports/data_quality_report.csv
+data/processed/silver_daily_prices.csv
+```
+
+You can also run the individual ingestion and validation commands:
 
 ```powershell
 python -m exchangepulse.cli ingest
 python -m exchangepulse.cli validate
 ```
 
-To run the local pipeline, which performs a fresh market data download:
-
-```powershell
-python scripts/run_local_pipeline.py
-```
-
-Run tests:
+Run the tests:
 
 ```powershell
 pytest
 ```
 
-## Current project status
+---
 
-The Python ingestion, validation and transformation code is implemented, with unit tests included.
+## 6. Testing
 
-The repository also contains the Azure integration code, SQL scripts, dbt models, Bicep infrastructure definition and an Azure Data Factory pipeline template.
+Unit tests are included for the core Python functionality:
 
-However, I have not deployed the Azure infrastructure or verified the complete cloud pipeline end-to-end. Azure SQL loading, dbt execution against Azure SQL and Data Factory orchestration require additional configuration and deployment.
+- Market data ingestion.
+- Data validation.
+- Data transformation.
 
-I have kept this distinction explicit rather than presenting deployment templates as a working cloud environment.
+GitHub Actions runs the test suite on pushes and pull requests.
 
-For a more detailed breakdown, see [`docs/LEVEL_STATUS.md`](docs/LEVEL_STATUS.md) and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+The test workflow is defined in:
 
-## Data source note
+```text
+.github/workflows/tests.yml
+```
 
-The project uses Yahoo Finance through `yfinance`. This is an unofficial interface, not an official exchange feed. The dataset contains daily OHLCV data, not individual trades or order-book events.
+These tests verify the Python application logic. They do not constitute an end-to-end test of deployed Azure resources.
 
 ---
 
-**Repository:** [ExchangePulse](https://github.com/Abhirajpanchal/ExchangePulse)
+## 7. Current implementation status
+
+I have kept the local implementation and cloud deployment status separate.
+
+| Area | Status |
+|---|---|
+| Python market data ingestion | Implemented |
+| Batch IDs and manifests | Implemented |
+| Local Bronze batch storage | Implemented |
+| Data quality validation | Implemented |
+| Local Silver transformation | Implemented |
+| ADLS Gen2 upload code | Included; credentials and deployment required |
+| Azure SQL schema and loader | Included; database and driver required |
+| dbt staging and Gold models | Included; execution target required |
+| Azure Bicep infrastructure | Included; deployment not verified |
+| Azure Data Factory pipeline | Starter template; configuration required |
+| Python unit tests | Included |
+| GitHub Actions workflow | Configured |
+
+The full Azure pipeline has not yet been deployed or verified end-to-end. I do not consider the cloud integration complete until the infrastructure is deployed and the data is successfully processed through the cloud workflow.
+
+For more implementation details, see:
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Database design](docs/DATABASE_DESIGN.md)
+- [dbt models](docs/DBT_MODELS.md)
+- [Level completion status](docs/LEVEL_STATUS.md)
+- [Runbook](docs/RUNBOOK.md)
+
+---
+
+## 8. Data source and limitations
+
+This project uses Yahoo Finance through `yfinance`, an unofficial interface. It is not an official exchange-authorized market data feed.
+
+The current dataset contains daily OHLCV records and related corporate-action fields. It is not tick-level data, order-book data or a real-time trading feed.
+
+---
+
+## Repository
+
+[ExchangePulse on GitHub](https://github.com/Abhirajpanchal/ExchangePulse)
